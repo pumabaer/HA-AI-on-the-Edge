@@ -1,0 +1,17 @@
+configuration:
+  camera_host:
+    name: IP address of the Tapo camera
+    description: For example 192.168.1.50. A fixed address in the router is recommended.
+  camera_user:
+    name: Camera account user
+    description: Created in the Tapo app (camera settings / advanced settings / camera account). This is not the TP-Link account.
+  camera_password:
+    name: Camera account password
+  camera_stream:
+    name: Stream
+    description: stream1 = high resolution (recommended), stream2 = low resolution.
+  camera_url:
+    name: Custom camera address (optional)
+    description: Complete address, for example rtsp://192.168.1.10:8554/meter (go2rtc, Frigate). Replaces all settings above.
+network:
+  80/tcp: Web interface and REST API directly in the network (not needed for the sidebar)

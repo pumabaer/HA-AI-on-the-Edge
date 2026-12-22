@@ -1,0 +1,762 @@
+diff --git a/code/components/jomjol_controlGPIO/server_GPIO.cpp b/code/components/jomjol_controlGPIO/server_GPIO.cpp
+index f86efe9..c9753f5 100644
+--- a/code/components/jomjol_controlGPIO/server_GPIO.cpp
++++ b/code/components/jomjol_controlGPIO/server_GPIO.cpp
+@@ -255,7 +255,7 @@ void GpioHandler::init()
+         if(xReturned == pdPASS ) {
+             ESP_LOGD(TAG, "xHandletaskGpioHandler started");
+         } else {
+-            ESP_LOGD(TAG, "xHandletaskGpioHandler not started %d ", (int)xHandleTaskGpio);
++            ESP_LOGD(TAG, "xHandletaskGpioHandler not started");
+         }
+     }
+ 
+diff --git a/code/components/jomjol_controlcamera/ClassControllCamera.cpp b/code/components/jomjol_controlcamera/ClassControllCamera.cpp
+index 3a4da2e..080b1b0 100644
+--- a/code/components/jomjol_controlcamera/ClassControllCamera.cpp
++++ b/code/components/jomjol_controlcamera/ClassControllCamera.cpp
+@@ -660,9 +660,7 @@ esp_err_t CCamera::CaptureToBasisImage(CImageBasis *_Image, int delay)
+         LEDOnOff(false);   // Status-LED off
+         LightOnOff(false); // Flash-LED off
+ 
+-        LogFile.WriteToFile(ESP_LOG_ERROR, TAG, "is not working anymore (CaptureToBasisImage) - most probably caused "
+-                                                "by a hardware problem (instablility, ...). System will reboot.");
+-        doReboot();
++        LogFile.WriteToFile(ESP_LOG_ERROR, TAG, "No picture received from the camera");
+ 
+         return ESP_FAIL;
+     }
+diff --git a/code/components/jomjol_fileserver_ota/server_file.cpp b/code/components/jomjol_fileserver_ota/server_file.cpp
+index 1f3e207..edc5ac6 100644
+--- a/code/components/jomjol_fileserver_ota/server_file.cpp
++++ b/code/components/jomjol_fileserver_ota/server_file.cpp
+@@ -224,6 +224,7 @@ static esp_err_t http_resp_dir_html(httpd_req_t *req, const char *dirpath, const
+                                   "</span></td></tr>");
+     httpd_resp_sendstr_chunk(req, "</table>");
+ 
++    httpd_resp_sendstr_chunk(req, "<script type=\"text/javascript\" src=\"/common.js\"></script>");
+     httpd_resp_sendstr_chunk(req, "<script type=\"text/javascript\" src=\"/file_server.js\"></script>");
+     httpd_resp_sendstr_chunk(req, "<script type=\"text/javascript\">initFileServer();</script>");
+ 
+diff --git a/code/components/jomjol_fileserver_ota/server_ota.cpp b/code/components/jomjol_fileserver_ota/server_ota.cpp
+index 96c66f7..9af8b30 100644
+--- a/code/components/jomjol_fileserver_ota/server_ota.cpp
++++ b/code/components/jomjol_fileserver_ota/server_ota.cpp
+@@ -3,21 +3,13 @@
+ #include <string>
+ #include "string.h"
+ 
+-#include "esp_private/esp_int_wdt.h"
+-
+-#include <esp_task_wdt.h>
+-
+ #include <string.h>
+ #include "freertos/FreeRTOS.h"
+ #include "freertos/task.h"
+ #include "esp_system.h"
+ #include "esp_log.h"
+-#include <esp_ota_ops.h>
+ #include "esp_http_client.h"
+-#include "esp_flash_partitions.h"
+-#include "esp_partition.h"
+ #include <nvs.h>
+-#include "esp_app_format.h"
+ #include "nvs_flash.h"
+ #include "driver/gpio.h"
+ #include "errno.h"
+@@ -41,302 +33,13 @@
+ #include "basic_auth.h"
+ #include "../../include/defines.h"
+ 
+-/*an ota data write buffer ready to write to the flash*/
+-static char ota_write_data[SERVER_OTA_SCRATCH_BUFSIZE + 1] = {0};
+-
+ static const char *TAG = "OTA";
+ 
+ esp_err_t handler_reboot(httpd_req_t *req);
+-static bool ota_update_task(std::string fn);
+-
+-std::string _file_name_update;
+-bool initial_setup = false;
+-
+-void task_do_Update_ZIP(void *pvParameter)
+-{
+-    StatusLED(AP_OR_OTA, 1, true); // Signaling an OTA update
+-    std::string filetype = toUpper(getFileType(_file_name_update));
+-    LogFile.WriteToFile(ESP_LOG_INFO, TAG, "File: " + _file_name_update + " Filetype: " + filetype);
+-
+-    if (filetype == "ZIP")
+-    {
+-        std::string in, outHtml, outHtmlTmp, outHtmlOld, outbin, zw, retfirmware;
+-
+-        outHtml = "/sdcard/html";
+-        outHtmlTmp = "/sdcard/html_tmp";
+-        outHtmlOld = "/sdcard/html_old";
+-        outbin = "/sdcard/firmware";
+-
+-        /* Remove the old and tmp html folder in case they still exist */
+-        removeFolder(outHtmlTmp.c_str(), TAG);
+-        removeFolder(outHtmlOld.c_str(), TAG);
+-
+-        /* Extract the ZIP file. The content of the html folder gets extracted to the temporar folder html-temp. */
+-        LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Extracting ZIP file " + _file_name_update + "...");
+-        retfirmware = unzip_firmware(_file_name_update, outHtmlTmp + "/", outHtml + "/", outbin + "/", "/sdcard/", initial_setup);
+-        LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Files unzipped.");
+-
+-        /* ZIP file got extracted, replace the old html folder with the new one */
+-        LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Renaming folder " + outHtml + " to " + outHtmlOld + "...");
+-        RenameFolder(outHtml, outHtmlOld);
+-        LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Renaming folder " + outHtmlTmp + " to " + outHtml + "...");
+-        RenameFolder(outHtmlTmp, outHtml);
+-        LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Deleting folder " + outHtmlOld + "...");
+-        removeFolder(outHtmlOld.c_str(), TAG);
+-
+-        if (retfirmware.length() > 0)
+-        {
+-            LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Found firmware.bin");
+-            ota_update_task(retfirmware);
+-        }
+-
+-        LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Trigger reboot due to firmware update");
+-        doRebootOTA();
+-    }
+-    else if (filetype == "BIN")
+-    {
+-        LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Do firmware update - file: " + _file_name_update);
+-        ota_update_task(_file_name_update);
+-        LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Trigger reboot due to firmware update");
+-        doRebootOTA();
+-    }
+-    else
+-    {
+-        LogFile.WriteToFile(ESP_LOG_ERROR, TAG, "Only ZIP-Files support for update during startup!");
+-    }
+-}
+-
+-void CheckUpdate()
+-{
+-    FILE *pfile = fopen("/sdcard/update.txt", "r");
+-    if (pfile == NULL)
+-    {
+-        LogFile.WriteToFile(ESP_LOG_DEBUG, TAG, "No pending update");
+-        return;
+-    }
+-
+-    char zw[1024] = "";
+-    fgets(zw, 1024, pfile);
+-    _file_name_update = std::string(zw);
+-
+-    if (fgets(zw, 1024, pfile))
+-    {
+-        std::string _szw = std::string(zw);
+-        if (_szw == "init")
+-        {
+-            LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Inital Setup triggered");
+-        }
+-    }
+-
+-    fclose(pfile);
+-    DeleteFile("/sdcard/update.txt"); // Prevent Boot Loop!!!
+-    LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Start update process (" + _file_name_update + ")");
+-
+-    xTaskCreate(&task_do_Update_ZIP, "task_do_Update_ZIP", configMINIMAL_STACK_SIZE * 35, NULL, tskIDLE_PRIORITY + 1, NULL);
+-    while (1)
+-    {
+-        // wait until reboot within task_do_Update_ZIP
+-        vTaskDelay(1000 / portTICK_PERIOD_MS);
+-    }
+-}
+-
+-static bool ota_update_task(std::string fn)
+-{
+-    ESP_LOGI(TAG, "Starting OTA update");
+-
+-    const esp_partition_t *configured = esp_ota_get_boot_partition();
+-    const esp_partition_t *running = esp_ota_get_running_partition();
+-
+-    if (configured != running)
+-    {
+-        LogFile.WriteToFile(ESP_LOG_ERROR, TAG, "Configured OTA boot partition at offset " + to_string(configured->address) + ", but running from offset " + to_string(running->address));
+-        LogFile.WriteToFile(ESP_LOG_ERROR, TAG, "(This can happen if either the OTA boot data or preferred boot image become somehow corrupted.)");
+-    }
+-
+-    ESP_LOGI(TAG, "Running partition type %d subtype %d (offset 0x%08x)", running->type, running->subtype, (unsigned int)running->address);
+-
+-    const esp_partition_t *update_partition = esp_ota_get_next_update_partition(NULL);
+-    ESP_LOGI(TAG, "Writing to partition subtype %d at offset 0x%x", update_partition->subtype, (unsigned int)update_partition->address);
+-
+-    FILE *f = fopen(fn.c_str(), "rb"); // previously only "r
+-    if (f == NULL)
+-    {
+-        // File does not exist
+-        return false;
+-    }
+-
+-    int data_read = fread(ota_write_data, 1, SERVER_OTA_SCRATCH_BUFSIZE, f);
+-
+-    if (data_read <= 0)
+-    {
+-        LogFile.WriteToFile(ESP_LOG_ERROR, TAG, "Error: SSL data read error");
+-        return false;
+-    }
+-
+-    esp_err_t err = ESP_OK;
+-    esp_ota_handle_t update_handle = 0;
+-    int binary_file_length = 0;
+-    bool image_header_was_checked = false;
+-
+-    while (data_read > 0)
+-    {
+-        if (image_header_was_checked == false)
+-        {
+-            esp_app_desc_t new_app_info;
+-            if (data_read > sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + sizeof(esp_app_desc_t))
+-            {
+-                // check current version with downloading
+-                memcpy(&new_app_info, &ota_write_data[sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t)], sizeof(esp_app_desc_t));
+-                ESP_LOGI(TAG, "New firmware version: %s", new_app_info.version);
+-
+-                esp_app_desc_t running_app_info;
+-                if (esp_ota_get_partition_description(running, &running_app_info) == ESP_OK)
+-                {
+-                    ESP_LOGI(TAG, "Running firmware version: %s", running_app_info.version);
+-                }
+-
+-                const esp_partition_t *last_invalid_app = esp_ota_get_last_invalid_partition();
+-                esp_app_desc_t invalid_app_info;
+-                if (esp_ota_get_partition_description(last_invalid_app, &invalid_app_info) == ESP_OK)
+-                {
+-                    ESP_LOGI(TAG, "Last invalid firmware version: %s", invalid_app_info.version);
+-                }
+-
+-                // check current version with last invalid partition
+-                if (last_invalid_app != NULL)
+-                {
+-                    if (memcmp(invalid_app_info.version, new_app_info.version, sizeof(new_app_info.version)) == 0)
+-                    {
+-                        LogFile.WriteToFile(ESP_LOG_WARN, TAG, "New version is the same as invalid version");
+-                        LogFile.WriteToFile(ESP_LOG_WARN, TAG, "Previously, there was an attempt to launch the firmware with " + string(invalid_app_info.version) + " version, but it failed");
+-                        LogFile.WriteToFile(ESP_LOG_WARN, TAG, "The firmware has been rolled back to the previous version");
+-                        return false;
+-                    }
+-                }
+-
+-                image_header_was_checked = true;
+-
+-                err = esp_ota_begin(update_partition, OTA_SIZE_UNKNOWN, &update_handle);
+-                if (err != ESP_OK)
+-                {
+-                    LogFile.WriteToFile(ESP_LOG_ERROR, TAG, "esp_ota_begin failed (" + string(esp_err_to_name(err)) + ")");
+-                    return false;
+-                }
+-                ESP_LOGI(TAG, "esp_ota_begin succeeded");
+-            }
+-            else
+-            {
+-                LogFile.WriteToFile(ESP_LOG_ERROR, TAG, "received package is not fit len");
+-                return false;
+-            }
+-        }
+-
+-        err = esp_ota_write(update_handle, (const void *)ota_write_data, data_read);
+-        if (err != ESP_OK)
+-        {
+-            return false;
+-        }
+ 
+-        binary_file_length += data_read;
+-        ESP_LOGD(TAG, "Written image length %d", binary_file_length);
+-
+-        data_read = fread(ota_write_data, 1, SERVER_OTA_SCRATCH_BUFSIZE, f);
+-    }
+-    fclose(f);
+-
+-    ESP_LOGI(TAG, "Total Write binary data length: %d", binary_file_length);
+-
+-    err = esp_ota_end(update_handle);
+-    if (err != ESP_OK)
+-    {
+-        if (err == ESP_ERR_OTA_VALIDATE_FAILED)
+-        {
+-            LogFile.WriteToFile(ESP_LOG_ERROR, TAG, "Image validation failed, image is corrupted");
+-        }
+-        LogFile.WriteToFile(ESP_LOG_ERROR, TAG, "esp_ota_end failed (" + string(esp_err_to_name(err)) + ")!");
+-        return false;
+-    }
+-
+-    err = esp_ota_set_boot_partition(update_partition);
+-    if (err != ESP_OK)
+-    {
+-        LogFile.WriteToFile(ESP_LOG_ERROR, TAG, "esp_ota_set_boot_partition failed (" + string(esp_err_to_name(err)) + ")!");
+-    }
+-
+-    return true;
+-}
+-
+-static void print_sha256(const uint8_t *image_hash, const char *label)
+-{
+-    char hash_print[HASH_LEN * 2 + 1];
+-    hash_print[HASH_LEN * 2] = 0;
+-
+-    for (int i = 0; i < HASH_LEN; ++i)
+-    {
+-        sprintf(&hash_print[i * 2], "%02x", image_hash[i]);
+-    }
+-
+-    ESP_LOGI(TAG, "%s: %s", label, hash_print);
+-}
+-
+-void CheckOTAUpdate(void)
+-{
+-    ESP_LOGI(TAG, "Start CheckOTAUpdateCheck...");
+-
+-    uint8_t sha_256[HASH_LEN] = {0};
+-    esp_partition_t partition;
+-
+-    // get sha256 digest for the partition table
+-    partition.address = ESP_PARTITION_TABLE_OFFSET;
+-    partition.size = ESP_PARTITION_TABLE_MAX_LEN;
+-    partition.type = ESP_PARTITION_TYPE_DATA;
+-    esp_partition_get_sha256(&partition, sha_256);
+-    print_sha256(sha_256, "SHA-256 for the partition table: ");
+-
+-    // get sha256 digest for bootloader
+-    partition.address = ESP_BOOTLOADER_OFFSET;
+-    partition.size = ESP_PARTITION_TABLE_OFFSET;
+-    partition.type = ESP_PARTITION_TYPE_APP;
+-    esp_partition_get_sha256(&partition, sha_256);
+-    print_sha256(sha_256, "SHA-256 for bootloader: ");
+-
+-    // get sha256 digest for running partition
+-    esp_partition_get_sha256(esp_ota_get_running_partition(), sha_256);
+-    print_sha256(sha_256, "SHA-256 for current firmware: ");
+-
+-    const esp_partition_t *running = esp_ota_get_running_partition();
+-    esp_ota_img_states_t ota_state;
+-    esp_err_t res_stat_partition = esp_ota_get_state_partition(running, &ota_state);
+-
+-    switch (res_stat_partition)
+-    {
+-    case ESP_OK:
+-        ESP_LOGD(TAG, "CheckOTAUpdate Partition: ESP_OK");
+-        if (ota_state == ESP_OTA_IMG_PENDING_VERIFY)
+-        {
+-            if (getSystemStatus() == 0)
+-            {
+-                ESP_LOGI(TAG, "Diagnostics completed successfully! Continuing execution...");
+-                esp_ota_mark_app_valid_cancel_rollback();
+-            }
+-            else
+-            {
+-                LogFile.WriteToFile(ESP_LOG_ERROR, TAG, "Diagnostics failed! Start rollback to the previous version...");
+-                esp_ota_mark_app_invalid_rollback_and_reboot();
+-            }
+-        }
+-        break;
+-    case ESP_ERR_INVALID_ARG:
+-        ESP_LOGD(TAG, "CheckOTAUpdate Partition: ESP_ERR_INVALID_ARG");
+-        break;
+-    case ESP_ERR_NOT_SUPPORTED:
+-        ESP_LOGD(TAG, "CheckOTAUpdate Partition: ESP_ERR_NOT_SUPPORTED");
+-        break;
+-    case ESP_ERR_NOT_FOUND:
+-        ESP_LOGD(TAG, "CheckOTAUpdate Partition: ESP_ERR_NOT_FOUND");
+-        break;
+-    }
+-}
++// Add-on: the program is part of the container, updates are installed by Home Assistant
++void CheckUpdate() {}
++void CheckOTAUpdate(void) {}
+ 
+ esp_err_t handler_ota_update(httpd_req_t *req)
+ {
+@@ -416,15 +119,11 @@ esp_err_t handler_ota_update(httpd_req_t *req)
+ 
+         if ((filetype == "ZIP") || (filetype == "BIN"))
+         {
+-            LogFile.WriteToFile(ESP_LOG_INFO, TAG, "Update for reboot");
+-            FILE *pfile = fopen("/sdcard/update.txt", "w");
+-            fwrite(fn.c_str(), fn.length(), 1, pfile);
+-            fclose(pfile);
+-
+-            std::string zw = "reboot\n";
+-            httpd_resp_sendstr_chunk(req, zw.c_str());
+-            httpd_resp_sendstr_chunk(req, NULL);
+-            ESP_LOGD(TAG, "Send reboot");
++            DeleteFile(fn);
++            LogFile.WriteToFile(ESP_LOG_WARN, TAG, "Firmware files can not be installed, updates are provided by Home Assistant");
++            httpd_resp_set_status(req, "400 Bad Request");
++            httpd_resp_sendstr(req, "Not possible: The program gets updated by Home Assistant (Settings / Add-ons). "
++                                    "Only neural network files (tfl, tflite) can be uploaded here.");
+             return ESP_OK;
+         }
+ 
+@@ -487,20 +186,6 @@ esp_err_t handler_ota_update(httpd_req_t *req)
+     return ESP_OK;
+ }
+ 
+-void hard_restart()
+-{
+-    esp_task_wdt_config_t twdt_config = {
+-        .timeout_ms = 1,
+-        .idle_core_mask = (1 << portNUM_PROCESSORS) - 1, // Bitmask of all cores
+-        .trigger_panic = true,
+-    };
+-    ESP_ERROR_CHECK(esp_task_wdt_init(&twdt_config));
+-
+-    esp_task_wdt_add(NULL);
+-    while (true)
+-        ;
+-}
+-
+ void task_reboot(void *DeleteMainFlow)
+ {
+     // write a reboot, to identify a reboot by purpouse
+@@ -511,49 +196,9 @@ void task_reboot(void *DeleteMainFlow)
+ 
+     vTaskDelay(3000 / portTICK_PERIOD_MS);
+ 
+-    if ((bool)DeleteMainFlow)
+-    {
+-        DeleteMainFlowTask(); // Kill autoflow task if executed in extra task, if not don't kill parent task
+-    }
+-
+     Camera.LightOnOff(false);
+-    StatusLEDOff();
+-
+-/* Stop service tasks */
+-#ifdef ENABLE_MQTT
+-    MQTTdestroy_client(true);
+-#endif // ENABLE_MQTT
+-    gpio_handler_destroy();
+-
+-    esp_camera_return_all();
+-    esp_camera_deinit();
+-
+-    if (CAM_PIN_PWDN != GPIO_NUM_NC)
+-    {
+-        gpio_config_t io_conf = {
+-            .pin_bit_mask = (1ULL << CAM_PIN_PWDN),
+-            .mode = GPIO_MODE_OUTPUT,
+-            .pull_up_en = GPIO_PULLUP_DISABLE,
+-            .pull_down_en = GPIO_PULLDOWN_DISABLE,
+-            .intr_type = GPIO_INTR_DISABLE,
+-        };
+-        gpio_config(&io_conf);
+-
+-        // Kamera komplett ausschalten
+-        ESP_LOGI(TAG, "Camera power down");
+-        gpio_set_level(CAM_PIN_PWDN, 1);
+-    }
+-    
+-    WIFIDestroy();
+-
+-    vTaskDelay(3000 / portTICK_PERIOD_MS);
+-    esp_restart(); // Reset type: CPU reset (Reset both CPUs)
+-
+-    vTaskDelay(5000 / portTICK_PERIOD_MS);
+-    hard_restart(); // Reset type: System reset (Triggered by watchdog), if esp_restart stalls (WDT needs to be activated)
+-
+-    LogFile.WriteToFile(ESP_LOG_ERROR, TAG, "Reboot failed!");
+-    vTaskDelete(NULL); // Delete this task if it comes to this point
++    vTaskDelay(500 / portTICK_PERIOD_MS); // Time to send the last MQTT messages
++    esp_restart();                        // Ends the process, run.sh starts it again
+ }
+ 
+ void doReboot()
+@@ -577,30 +222,8 @@ void doRebootOTA()
+     Camera.LightOnOff(false);
+     StatusLEDOff();
+ 
+-    esp_camera_return_all();
+-    esp_camera_deinit();
+-
+-    if (CAM_PIN_PWDN != GPIO_NUM_NC)
+-    {
+-        gpio_config_t io_conf = {
+-            .pin_bit_mask = (1ULL << CAM_PIN_PWDN),
+-            .mode = GPIO_MODE_OUTPUT,
+-            .pull_up_en = GPIO_PULLUP_DISABLE,
+-            .pull_down_en = GPIO_PULLDOWN_DISABLE,
+-            .intr_type = GPIO_INTR_DISABLE,
+-        };
+-        gpio_config(&io_conf);
+-
+-        // Kamera komplett ausschalten
+-        ESP_LOGI(TAG, "Camera power down");
+-        gpio_set_level(CAM_PIN_PWDN, 1);
+-    }
+-
+-    vTaskDelay(5000 / portTICK_PERIOD_MS);
+-    esp_restart(); // Reset type: CPU reset (Reset both CPUs)
+-
+     vTaskDelay(5000 / portTICK_PERIOD_MS);
+-    hard_restart(); // Reset type: System reset (Triggered by watchdog), if esp_restart stalls (WDT needs to be activated)
++    esp_restart();
+ }
+ 
+ esp_err_t handler_reboot(httpd_req_t *req)
+diff --git a/code/components/jomjol_flowcontroll/ClassFlowCNNGeneral.cpp b/code/components/jomjol_flowcontroll/ClassFlowCNNGeneral.cpp
+index dad9e7c..cd44dff 100644
+--- a/code/components/jomjol_flowcontroll/ClassFlowCNNGeneral.cpp
++++ b/code/components/jomjol_flowcontroll/ClassFlowCNNGeneral.cpp
+@@ -880,7 +880,7 @@ std::vector<HTMLInfo*> ClassFlowCNNGeneral::GetHTMLInfo() {
+ 
+     for (int _ana = 0; _ana < GENERAL.size(); ++_ana) {
+         for (int i = 0; i < GENERAL[_ana]->ROI.size(); ++i) {
+-            ESP_LOGD(TAG, "Image: %d", (int) GENERAL[_ana]->ROI[i]->image);
++            ESP_LOGD(TAG, "Image: %d", (intptr_t) GENERAL[_ana]->ROI[i]->image);
+             if (GENERAL[_ana]->ROI[i]->image) {
+                 if (GENERAL[_ana]->name == "default") {
+                     GENERAL[_ana]->ROI[i]->image->SaveToFile(FormatFileName("/sdcard/img_tmp/" + GENERAL[_ana]->ROI[i]->name + ".jpg"));
+diff --git a/code/components/jomjol_flowcontroll/ClassFlowControll.cpp b/code/components/jomjol_flowcontroll/ClassFlowControll.cpp
+index 35ca4b6..190b088 100644
+--- a/code/components/jomjol_flowcontroll/ClassFlowControll.cpp
++++ b/code/components/jomjol_flowcontroll/ClassFlowControll.cpp
+@@ -428,6 +428,15 @@ bool ClassFlowControll::doFlow(string time)
+         #endif
+ 
+         if (!FlowControll[i]->doFlow(time)) {
++            if (FlowControll[i]->name() == "ClassFlowTakeImage") {
++                // Add-on: a network camera can be offline for a while. Skip this round instead of evaluating an empty image
++                LogFile.WriteToFile(ESP_LOG_ERROR, TAG, "No picture from the camera, round skipped");
++                setStatus("No picture from the camera", std::string("No picture from the camera (") + zw_time + ")");
++                #ifdef ENABLE_MQTT
++                    MQTTPublish(mqttServer_getMainTopic() + "/" + "status", aktstatus, qos, false);
++                #endif //ENABLE_MQTT
++                return false;
++            }
+             repeat++;
+             LogFile.WriteToFile(ESP_LOG_WARN, TAG, "Fehler im vorheriger Schritt - wird zum " + to_string(repeat) + ". Mal wiederholt");
+             if (i) { i -= 1; }   // vPrevious step must be repeated (probably take pictures)
+diff --git a/code/components/jomjol_flowcontroll/ClassFlowTakeImage.cpp b/code/components/jomjol_flowcontroll/ClassFlowTakeImage.cpp
+index 380c023..c8318fa 100644
+--- a/code/components/jomjol_flowcontroll/ClassFlowTakeImage.cpp
++++ b/code/components/jomjol_flowcontroll/ClassFlowTakeImage.cpp
+@@ -33,7 +33,7 @@ esp_err_t ClassFlowTakeImage::camera_capture(void)
+     return ESP_OK;
+ }
+ 
+-void ClassFlowTakeImage::takePictureWithFlash(int flash_duration)
++bool ClassFlowTakeImage::takePictureWithFlash(int flash_duration)
+ {
+     // in case the image is flipped, it must be reset here //
+     rawImage->width = CCstatus.ImageWidth;
+@@ -41,7 +41,10 @@ void ClassFlowTakeImage::takePictureWithFlash(int flash_duration)
+ 
+     ESP_LOGD(TAG, "flash_duration: %d", flash_duration);
+ 
+-    Camera.CaptureToBasisImage(rawImage, flash_duration);
++    if (Camera.CaptureToBasisImage(rawImage, flash_duration) != ESP_OK)
++    {
++        return false;
++    }
+ 
+     time(&TimeImageTaken);
+     localtime(&TimeImageTaken);
+@@ -50,6 +53,8 @@ void ClassFlowTakeImage::takePictureWithFlash(int flash_duration)
+     {
+         rawImage->SaveToFile(namerawimage);
+     }
++
++    return true;
+ }
+ 
+ void ClassFlowTakeImage::SetInitialParameter(void)
+@@ -563,7 +568,11 @@ bool ClassFlowTakeImage::doFlow(string zwtime)
+         CFstatus.changedCameraSettings = false;
+     }
+ 
+-    takePictureWithFlash(flash_duration);
++    if (!takePictureWithFlash(flash_duration))
++    {
++        psram_deinit_shared_memory_for_take_image_step();
++        return false;
++    }
+ 
+ #ifdef WIFITURNOFF
+     esp_wifi_start();
+diff --git a/code/components/jomjol_flowcontroll/ClassFlowTakeImage.h b/code/components/jomjol_flowcontroll/ClassFlowTakeImage.h
+index 0be4f3a..46d6d8a 100644
+--- a/code/components/jomjol_flowcontroll/ClassFlowTakeImage.h
++++ b/code/components/jomjol_flowcontroll/ClassFlowTakeImage.h
+@@ -16,7 +16,7 @@ protected:
+     string namerawimage;
+ 
+     esp_err_t camera_capture(void);
+-    void takePictureWithFlash(int flash_duration);
++    bool takePictureWithFlash(int flash_duration);
+ 
+     void SetInitialParameter(void);
+ 
+diff --git a/code/components/jomjol_wlan/basic_auth.cpp b/code/components/jomjol_wlan/basic_auth.cpp
+index 09d46b5..df59e82 100644
+--- a/code/components/jomjol_wlan/basic_auth.cpp
++++ b/code/components/jomjol_wlan/basic_auth.cpp
+@@ -24,7 +24,7 @@ void init_basic_auth() {
+ 
+ static char *http_auth_basic(const char *username, const char *password)
+ {
+-    int out;
++    size_t out;
+     char *user_info = NULL;
+     char *digest = NULL;
+     size_t n = 0;
+@@ -42,7 +42,7 @@ static char *http_auth_basic(const char *username, const char *password)
+     digest = static_cast<char*>(calloc(1, 6 + n + 1));
+     if (digest) {
+         strcpy(digest, "Basic ");
+-        esp_crypto_base64_encode((unsigned char *)digest + 6, n, (size_t *)&out, (const unsigned char *)user_info, strlen(user_info));
++        esp_crypto_base64_encode((unsigned char *)digest + 6, n, &out, (const unsigned char *)user_info, strlen(user_info));
+     }
+     free(user_info);
+     return digest;
+diff --git a/code/include/defines.h b/code/include/defines.h
+index d5ff672..a16546a 100644
+--- a/code/include/defines.h
++++ b/code/include/defines.h
+@@ -193,7 +193,7 @@
+ ////      PSRAM Allocations              ////
+ /////////////////////////////////////////////
+ #define MAX_MODEL_SIZE            (unsigned int)(1.3 * 1024 * 1024) // Space for the currently largest model (1.1 MB) + some spare
+-#define TENSOR_ARENA_SIZE         800 * 1024 // Space for the Tensor Arena, (819200 Bytes)
++#define TENSOR_ARENA_SIZE         2 * 1024 * 1024 // Space for the Tensor Arena, larger than on the ESP32 because of 64 bit pointers
+ #define IMAGE_SIZE                640 * 480 * 3 // Space for a extracted image (921600 Bytes)
+ /////////////////////////////////////////////
+ ////      Conditionnal definitions       ////
+diff --git a/code/main/main.cpp b/code/main/main.cpp
+index 7bde2b5..3f5327d 100644
+--- a/code/main/main.cpp
++++ b/code/main/main.cpp
+@@ -92,117 +92,14 @@ static const char *TAG = "MAIN";
+ 
+ bool Init_NVS_SDCard()
+ {
+-    esp_err_t ret = nvs_flash_init();
+-
+-    if (ret == ESP_ERR_NVS_NO_FREE_PAGES)
++    // Add-on: folder on the disk instead of a SD card
++    sdmmc_card_t card;
++    if (!esp_port_storage_info(&card))
+     {
+-        ESP_ERROR_CHECK(nvs_flash_erase());
+-        ret = nvs_flash_init();
+-    }
+-
+-    ESP_LOGD(TAG, "Using SDMMC peripheral");
+-    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+-    host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
+-
+-    // For SoCs where the SD power can be supplied both via an internal or external (e.g. on-board LDO) power supply.
+-    // When using specific IO pins (which can be used for ultra high-speed SDMMC) to connect to the SD card
+-    // and the internal LDO power supply, we need to initialize the power supply first.
+-#if SD_PWR_CTRL_LDO_INTERNAL_IO
+-    sd_pwr_ctrl_ldo_config_t ldo_config = {
+-        .ldo_chan_id = CONFIG_EXAMPLE_SD_PWR_CTRL_LDO_IO_ID,
+-    };
+-    sd_pwr_ctrl_handle_t pwr_ctrl_handle = NULL;
+-
+-    ret = sd_pwr_ctrl_new_on_chip_ldo(&ldo_config, &pwr_ctrl_handle);
+-    if (ret != ESP_OK)
+-    {
+-        ESP_LOGE(TAG, "Failed to create a new on-chip LDO power control driver");
++        ESP_LOGE(TAG, "Folder " MOUNT_POINT " not available");
+         return false;
+     }
+-    host.pwr_ctrl_handle = pwr_ctrl_handle;
+-#endif
+-
+-    // This initializes the slot without card detect (CD) and write protect (WP) signals.
+-    // Modify slot_config.gpio_cd and slot_config.gpio_wp if your board has these signals.
+-#ifdef CONFIG_SOC_SDMMC_USE_GPIO_MATRIX
+-    sdmmc_slot_config_t slot_config = {
+-        .cd = SDMMC_SLOT_NO_CD,
+-        .wp = SDMMC_SLOT_NO_WP,
+-    };
+-#else
+-    sdmmc_slot_config_t slot_config = SDMMC_SLOT_CONFIG_DEFAULT();
+-#endif
+-
+-    // Set bus width to use:
+-#ifdef __SD_USE_ONE_LINE_MODE__
+-    slot_config.width = 1;
+-#ifdef CONFIG_SOC_SDMMC_USE_GPIO_MATRIX
+-    slot_config.clk = GPIO_SDCARD_CLK;
+-    slot_config.cmd = GPIO_SDCARD_CMD;
+-    slot_config.d0 = GPIO_SDCARD_D0;
+-#endif // end CONFIG_SOC_SDMMC_USE_GPIO_MATRIX
+-#else  // else __SD_USE_ONE_LINE_MODE__
+-    slot_config.width = 4;
+-#ifdef CONFIG_SOC_SDMMC_USE_GPIO_MATRIX
+-    slot_config.d1 = GPIO_SDCARD_D1;
+-    slot_config.d2 = GPIO_SDCARD_D2;
+-    slot_config.d3 = GPIO_SDCARD_D3;
+-#endif // end CONFIG_SOC_SDMMC_USE_GPIO_MATRIX
+-#endif // end __SD_USE_ONE_LINE_MODE__
+-
+-    // Enable internal pullups on enabled pins. The internal pullups
+-    // are insufficient however, please make sure 10k external pullups are
+-    // connected on the bus. This is for debug / example purpose only.
+-    slot_config.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+-
+-    // Der PullUp des GPIO13 wird durch slot_config.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+-    // nicht gesetzt, da er eigentlich nicht benötigt wird,
+-    // dies führt jedoch bei schlechten Kopien des AI_THINKER Boards
+-    // zu Problemen mit der SD Initialisierung und eventuell sogar zur reboot-loops.
+-    // Um diese Probleme zu kompensieren, wird der PullUp manuel gesetzt.
+-    gpio_set_pull_mode(GPIO_SDCARD_D3, GPIO_PULLUP_ONLY); // HS2_D3
+-
+-    // Options for mounting the filesystem.
+-    // If format_if_mount_failed is set to true, SD card will be partitioned and
+-    // formatted in case when mounting fails.
+-    esp_vfs_fat_sdmmc_mount_config_t mount_config = {
+-        .format_if_mount_failed = false,
+-        .max_files = 12,           // previously -> 2022-09-21: 5, 2023-01-02: 7
+-        .allocation_unit_size = 0, // 0 = auto
+-        .disk_status_check_enable = 0,
+-    };
+-
+-    sdmmc_card_t *card;
+-    const char mount_point[] = MOUNT_POINT;
+-
+-    // Use settings defined above to initialize SD card and mount FAT filesystem.
+-    // Note: esp_vfs_fat_sdmmc_mount is an all-in-one convenience function.
+-    // Please check its source code and implement error recovery when developing
+-    // production applications.
+-    ret = esp_vfs_fat_sdmmc_mount(mount_point, &host, &slot_config, &mount_config, &card);
+-
+-    if (ret != ESP_OK)
+-    {
+-        if (ret == ESP_FAIL)
+-        {
+-            ESP_LOGE(TAG, "Failed to mount FAT filesystem on SD card. Check SD card filesystem (only FAT supported) or try another card");
+-            StatusLED(SDCARD_INIT, 1, true);
+-        }
+-        else if (ret == 263)
+-        {
+-            // Error code: 0x107 --> usually: SD not found
+-            ESP_LOGE(TAG, "SD card init failed. Check if SD card is properly inserted into SD card slot or try another card");
+-            StatusLED(SDCARD_INIT, 2, true);
+-        }
+-        else
+-        {
+-            ESP_LOGE(TAG, "SD card init failed. Check error code or try another card");
+-            StatusLED(SDCARD_INIT, 3, true);
+-        }
+-        return false;
+-    }
+-
+-    SaveSDCardInfo(card);
++    SaveSDCardInfo(&card);
+     return true;
+ }
+ 
+@@ -427,7 +324,7 @@ extern "C" void app_main(void)
+     if (getHTMLcommit().substr(0, 7) != std::string(GIT_REV).substr(0, 7))
+     { // Compare the first 7 characters of both hashes
+         LogFile.WriteToFile(ESP_LOG_WARN, TAG, "Web UI version (" + getHTMLcommit() + ") does not match firmware version (" + std::string(GIT_REV) + ")");
+-        LogFile.WriteToFile(ESP_LOG_WARN, TAG, "Recommendation: Repeat installation using AI-on-the-edge-device__update__*.zip");
++        LogFile.WriteToFile(ESP_LOG_WARN, TAG, "Recommendation: Restart the add-on");
+     }
+ 
+     // Check reboot reason

@@ -1,0 +1,202 @@
+diff --git a/sd-card/html/backup.html b/sd-card/html/backup.html
+index cc3c57c..6dd5705 100644
+--- a/sd-card/html/backup.html
++++ b/sd-card/html/backup.html
+@@ -85,7 +85,7 @@ function startBackup() {
+     
+     for (a of list) {
+         url = a.getAttribute("href");
+-        urls.push(getDomainname() + url);
++        urls.push(window.location.origin + url); // already contains the ingress path
+     }
+     
+     // Pack as zip and download
+diff --git a/sd-card/html/common.js b/sd-card/html/common.js
+index 0bcfb73..08e045f 100644
+--- a/sd-card/html/common.js
++++ b/sd-card/html/common.js
+@@ -8,6 +8,12 @@ var domainname_for_testing = "";
+ //var domainname_for_testing = "192.168.1.151";
+ 
+ 
++/* Add-on: Path of the page when it is shown inside of Home Assistant (ingress), otherwise empty */
++function getIngressPath(path = window.location.pathname) {
++    var match = path.match(/\/api\/hassio_ingress\/[^\/]+/);
++    return match ? match[0] : "";
++}
++
+ /* Returns the domainname with prepended protocol.
+ Eg. http://watermeter.fritz.box or http://192.168.1.5 */
+ function getDomainname(){
+@@ -22,6 +28,7 @@ function getDomainname(){
+         if (window.location.port != "") {
+             domainname = domainname + ":" + window.location.port;
+         }
++        domainname = domainname + getIngressPath();
+     }
+ 
+     return domainname;
+diff --git a/sd-card/html/data_export.html b/sd-card/html/data_export.html
+index 786b868..19dca70 100644
+--- a/sd-card/html/data_export.html
++++ b/sd-card/html/data_export.html
+@@ -81,7 +81,7 @@ function startExportData() {
+     
+     for (a of list) {
+         url = a.getAttribute("href");
+-        urls.push(getDomainname() + url);
++        urls.push(window.location.origin + url); // already contains the ingress path
+     }
+     
+     // Pack as zip and download
+diff --git a/sd-card/html/edit_config_raw.html b/sd-card/html/edit_config_raw.html
+index 91deb2b..e4ba5bb 100644
+--- a/sd-card/html/edit_config_raw.html
++++ b/sd-card/html/edit_config_raw.html
+@@ -77,7 +77,7 @@
+ 	}
+ 
+ 	function doReboot() {
+-		var stringota = "/reboot";
++		var stringota = getDomainname() + "/reboot";
+ 		window.location = stringota;
+ 		window.location.href = stringota;
+ 		window.location.assign(stringota);
+diff --git a/sd-card/html/file_server.js b/sd-card/html/file_server.js
+index 7469670..6044c04 100644
+--- a/sd-card/html/file_server.js
++++ b/sd-card/html/file_server.js
+@@ -1,5 +1,5 @@
+ function setpath() {
+-  var fileserverpraefix = "/fileserver";
++  var fileserverpraefix = getIngressPath() + "/fileserver";
+   var anz_zeichen_fileserver = fileserverpraefix.length;
+   var default_path = window.location.pathname.substring(anz_zeichen_fileserver) + document.getElementById("newfile").files[0].name;
+   document.getElementById("filepath").value = default_path;
+@@ -22,7 +22,7 @@ function dirup() {
+ 
+ function upload() {
+   var filePath = document.getElementById("filepath").value;
+-  var upload_path = "/upload/" + filePath;
++  var upload_path = getIngressPath() + "/upload/" + filePath;
+   var fileInput = document.getElementById("newfile").files;
+ 
+   // Max size of an individual file. Make sure this value is same as that set in file_server.c
+@@ -70,7 +70,7 @@ function upload() {
+ }
+ 
+ function checkAtRootLevel(res) {
+-  if (getPath() == "/fileserver/") { 
++  if (getPath() == getIngressPath() + "/fileserver/") { 
+     // Already at root level
+     document.getElementById("dirup").disabled = true;
+     console.log("Already on sd-card root level!");
+@@ -87,7 +87,7 @@ function getPath() {
+ 
+ function initFileServer() {
+   checkAtRootLevel();
+-  console.log("Current path: " + getPath().replace("/fileserver", ""));
+-  document.getElementById("currentpath").innerHTML = "Current path: <b>" + getPath().replace("/fileserver", "") + "</b>";
++  console.log("Current path: " + getPath().replace(getIngressPath() + "/fileserver", ""));
++  document.getElementById("currentpath").innerHTML = "Current path: <b>" + getPath().replace(getIngressPath() + "/fileserver", "") + "</b>";
+   document.cookie = "page=" + getPath() + "; path=/";
+ }
+\ No newline at end of file
+diff --git a/sd-card/html/index.html b/sd-card/html/index.html
+index 0645ef0..c7c9acd 100644
+--- a/sd-card/html/index.html
++++ b/sd-card/html/index.html
+@@ -102,7 +102,7 @@
+     <tr>
+         <td style="padding-right: 10px;"><img style="width:64px; height:64px" src="favicon.ico?v=$COMMIT_HASH"></td>
+         <td><h1 id="id_title"> Digitizer - AI on the edge</h1>
+-            <h2>An ESP32 all inclusive neural network recognition system for meter Digitization</h2>
++            <h2>Neural network recognition system for meter digitization<br><small>Unofficial, modified version of AI-on-the-edge-device as Home Assistant add-on with Tapo camera</small></h2>
+         </td>
+     </tr>
+ </table>
+@@ -199,7 +199,10 @@
+     LoadWebUiVersion();
+     HA_send_discovery_visibility();
+ 
+-    if (getCookie("page") == "" || getCookie("page") == "reboot_page.html?v=$COMMIT_HASH") {
++    /* Add-on: Cookies are shared between direct access and Home Assistant, absolute paths are not */
++    var foreignPage = /^(\/|http)/.test(getCookie("page")) && (getIngressPath(getCookie("page")) != getIngressPath());
++
++    if (foreignPage || getCookie("page") == "" || getCookie("page") == "reboot_page.html?v=$COMMIT_HASH") {
+ 		document.cookie = "page=overview.html?v=$COMMIT_HASH" + "; path=/";
+     }
+     console.log("Loading page: " + getCookie("page"));
+diff --git a/sd-card/html/ota_page.html b/sd-card/html/ota_page.html
+index 49a31fc..21cecea 100644
+--- a/sd-card/html/ota_page.html
++++ b/sd-card/html/ota_page.html
+@@ -33,22 +33,17 @@
+ 
+ <body style="font-family: arial; padding: 0px 10px;">
+     <h2>OTA Update</h2>
+-    <p>Check the <a href="https://github.com/jomjol/AI-on-the-edge-device/releases" target=_blank>Release Page</a> to see if there is an update available. </p>
+-    <p>You can also automatically get notified about a release, see <a href="https://jomjol.github.io/AI-on-the-edge-device-docs/New-Releases-Notification" target=_blank>Release Notifications</a>.</p>
+-
+-    <h3>Update</h3>
+-    On the <a href="https://github.com/jomjol/AI-on-the-edge-device/releases" target=_blank>Release Page</a>, pick the <i><span style="font-family:monospace">AI-on-the-edge-device__update__*.zip</span></i> file!</p>
+-    <p>Alternatively the following file types are supported:</p>
++    <p>Add-on: The program and the web interface are updated by Home Assistant (<i>Settings &rarr; Add-ons</i>).
++    Update files (zip, bin) of the original project are made for the ESP32 and can not be installed.</p>
++    <p>Here you can upload additional neural network files:</p>
+     <ul>
+-        <li><span style="font-family:monospace">*.zip</span> &rarr; Gets unpacked on the SD-Card (most top folder)</li>
+-        <li><span style="font-family:monospace">*.bin</span> &rarr; gets installed onto the ESP32s program flash</li>
+-        <li><span style="font-family:monospace">*.tfl/tflite</span> &rarr; Gets copied to your <i>SD-Card/config</i></li>
++        <li><span style="font-family:monospace">*.tfl/tflite</span> &rarr; Gets copied to the folder <i>config</i></li>
+     </ul>
+ 
+     <p><b>Do not reload this page or switch to another page while the update is in progress!</b><br></p>
+ 
+     <form id="upload_form" enctype="multipart/form-data" method="post">
+-        <input type="file" accept=".bin,.zip,.tfl,.tflite" name="file_selector" id="file_selector" onchange="validate_file()"><br><br>
++        <input type="file" accept=".tfl,.tflite" name="file_selector" id="file_selector" onchange="validate_file()"><br><br>
+ 
+         <button class="button" id="start_OTA_button" type="button" onclick="start_OTA()" disabled>Upload And Install</button>
+         <br><br>
+diff --git a/sd-card/html/overview.html b/sd-card/html/overview.html
+index 546f492..29ed42e 100644
+--- a/sd-card/html/overview.html
++++ b/sd-card/html/overview.html
+@@ -214,7 +214,10 @@
+ 				if (this.readyState == 4 && this.status == 200) {
+ 					var _rsp = xhttp.responseText;
+ 				
+-					if (_rsp >= -55) {
++					if (_rsp == 0) { // Add-on: no WLAN
++						$('#rssi').html("");
++					}
++					else if (_rsp >= -55) {
+ 						$('#rssi').html("WIFI Signal: Excellent (" + _rsp + "dBm)");
+ 					}
+ 					else if (_rsp < -55 && _rsp >= -67) {
+diff --git a/sd-card/html/setup.html b/sd-card/html/setup.html
+index a51c6ff..ae96b00 100644
+--- a/sd-card/html/setup.html
++++ b/sd-card/html/setup.html
+@@ -71,7 +71,7 @@ body, html {
+             <td style="padding-right: 10px;"><img src="favicon.ico?v=$COMMIT_HASH"></td>
+             <td>
+                 <h1> Digitizer - AI on the edge - Initial setup</h1>
+-                <h2>An ESP32 all inclusive neural network recognition system for meter Digitization</h2>
++                <h2>Neural network recognition system for meter digitization<br><small>Unofficial, modified version of AI-on-the-edge-device as Home Assistant add-on with Tapo camera</small></h2>
+             </td>
+         </tr>
+     </table>
+@@ -314,7 +314,10 @@ body, html {
+ 			if (this.readyState == 4 && this.status == 200) {
+ 				var _rsp = xhttp.responseText;
+ 				
+-				if (_rsp >= -55) {
++				if (_rsp == 0) { // Add-on: no WLAN
++					document.getElementById('rssi').value = "";
++				}
++				else if (_rsp >= -55) {
+ 					document.getElementById('rssi').value = ("WIFI Signal: Excellent (" + _rsp + "dBm)");
+ 				}
+ 				else if (_rsp < -55 && _rsp >= -67) {

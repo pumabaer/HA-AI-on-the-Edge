@@ -1,0 +1,17 @@
+configuration:
+  camera_host:
+    name: IP-Adresse der Tapo-Kamera
+    description: Zum Beispiel 192.168.1.50. In der FRITZ!Box bzw. im Router am besten fest vergeben.
+  camera_user:
+    name: Benutzername des Kamera-Kontos
+    description: Das Kamera-Konto wird in der Tapo-App angelegt (Kamera-Einstellungen / Erweiterte Einstellungen / Kamera-Konto). Es ist nicht das TP-Link-Konto.
+  camera_password:
+    name: Passwort des Kamera-Kontos
+  camera_stream:
+    name: Stream
+    description: stream1 = hohe Auflösung (empfohlen), stream2 = niedrige Auflösung.
+  camera_url:
+    name: Eigene Kamera-Adresse (optional)
+    description: Vollständige Adresse, zum Beispiel rtsp://192.168.1.10:8554/zaehler (go2rtc, Frigate). Ersetzt alle Angaben oben.
+network:
+  80/tcp: Weboberfläche und REST-Schnittstelle direkt im Netzwerk (für die Seitenleiste nicht nötig)

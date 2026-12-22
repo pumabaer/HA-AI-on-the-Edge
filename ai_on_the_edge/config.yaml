@@ -1,0 +1,30 @@
+name: AI on the Edge (Tapo)
+version: "1.0.0"
+slug: ai_on_the_edge
+description: Digitalisiert Wasser-, Gas- und Stromzähler - AI-on-the-edge-device mit einer Tapo-Kamera statt ESP32-CAM
+url: https://github.com/pumabaer/HA-AI-on-the-Edge
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+ingress: true
+ingress_port: 80
+panel_icon: mdi:counter
+panel_title: AI on the Edge
+ports:
+  80/tcp: null
+map:
+  - type: addon_config
+    read_only: false
+options:
+  camera_host: ""
+  camera_user: ""
+  camera_password: ""
+  camera_stream: stream1
+schema:
+  camera_host: str?
+  camera_user: str?
+  camera_password: password?
+  camera_stream: list(stream1|stream2)
+  camera_url: str?
